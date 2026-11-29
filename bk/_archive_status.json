@@ -1,22 +1,21 @@
 {
- "t": "2026-11-23 10:28",
+ "t": "2026-11-29 10:37",
  "bk15": {
-  "days": 287,
+  "days": 292,
   "from": "2025-09-12",
-  "to": "2026-11-20",
-  "stocks_last": 1899
+  "to": "2026-11-27",
+  "stocks_last": 1877
  },
- "delta": 2,
+ "delta": 1,
  "bkall_days": [
-  "2026-11-16",
-  "2026-11-17",
-  "2026-11-18",
-  "2026-11-19",
-  "2026-11-20"
+  "2026-11-23",
+  "2026-11-24",
+  "2026-11-25",
+  "2026-11-26",
+  "2026-11-27"
  ],
- "backup_err": "gh release upload bkall-backup: HTTP 422: Validation Failed (https://uploads.github.com/repos/frankf19-19/Stock/releases/408643049/assets?label=&name=bkall_30.tar)\nsize must be less than 2147483648\n",
  "backup": {
-  "at": "2026-11-21 00:15",
+  "at": "2026-11-29 10:47",
   "files": 11256
  }
 }
