@@ -1,5 +1,5 @@
 {
- "ts": "2026-12-03T16:03:30.800513",
+ "ts": "2026-12-04T14:21:47.271255",
  "steps": [
   {
    "s": "mi_margn_positional",
@@ -88,8 +88,8 @@
   {
    "s": "twse_daytrade_ok",
    "tag": "legacy",
-   "n": 1252,
-   "nonzero": 1154
+   "n": 1250,
+   "nonzero": 1171
   },
   {
    "s": "tpex_margin_ok",
