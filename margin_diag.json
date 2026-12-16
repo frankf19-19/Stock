@@ -1,5 +1,5 @@
 {
- "ts": "2026-12-16T08:21:47.526757",
+ "ts": "2026-12-16T10:22:08.031730",
  "steps": [
   {
    "s": "twse_margin",
@@ -59,7 +59,7 @@
   {
    "s": "tpex_probe_fail",
    "u": "www.tpex.org.tw/openapi/v1/tpex_mgtq_bal",
-   "e": "HTTP Error 525: <none>"
+   "e": "Expecting value: line 1 column 1 (char 0)"
   },
   {
    "s": "keep_old_file",
