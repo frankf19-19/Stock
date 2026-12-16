@@ -1,5 +1,5 @@
 {
- "ts": "2026-12-16T04:28:32.776248",
+ "ts": "2026-12-16T05:20:14.168917",
  "steps": [
   {
    "s": "twse_margin",
@@ -49,9 +49,8 @@
    "tag": "legacy"
   },
   {
-   "s": "tpex_probe_fail",
-   "u": "www.tpex.org.tw/www/zh-tw/margin/balance",
-   "e": "<urlopen error [Errno 104] Connection reset by peer>"
+   "s": "tpex_probe_empty",
+   "u": "www.tpex.org.tw/www/zh-tw/margin/balance"
   },
   {
    "s": "tpex_probe_empty",
