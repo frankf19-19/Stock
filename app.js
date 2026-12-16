@@ -494,7 +494,7 @@ if(MINI){const shell=()=>{try{document.body.classList.add('mini');if(!document.g
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',shell);else shell();}
 function miniStart(){if(!MINI)return;try{window.__sweepForce=Date.now()+3600e3*24;}catch(e){} miniPaint();setInterval(miniPaint,3000);let rt=null;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(miniPaint,80);});try{document.title='K研所 庫存即時';}catch(e){}}
 /* r925:開機保險——① 25 秒還沒載到資料就顯示「重新載入」② index.html 與 app.js 版本不一致(快取混到)就自動修一次 ③ 開機例外顯示在畫面上 */
-const APP_BUILD='r1240';
+const APP_BUILD='r1241';
 (function(){try{
   const want=(document.querySelector('meta[name="build"]')||{}).content;
   if(want&&want!==APP_BUILD&&!sessionStorage.getItem('__vfix')){sessionStorage.setItem('__vfix','1');
@@ -2468,10 +2468,24 @@ function renderT3(){
   box.querySelectorAll('[data-id]').forEach(c=>c.onclick=()=>{location.hash='#stock/'+c.dataset.id;});
 }
 
+/* r1241:期貨籌碼表的永久紀錄(archive/futtab_hist.json)補空格——12/16 一次更新把前五大/前十大留倉的舊資料洗掉,
+   後端已改成只補不刪;前端也用永久紀錄把 data.json 裡缺的格子補回(只補空的,不改已有的數字) */
+let FTH=null,FTH_P=null;
+function ftHistMerge(){
+  const T=(DATA.macro||{}).futtab;if(!FTH||!Array.isArray(T))return 0;let n=0;
+  T.forEach(r=>{const h=r&&FTH[r.d];if(!h)return;for(const k in h){if(r[k]==null&&h[k]!=null){r[k]=h[k];n++;}}});return n;
+}
+function ftHistLoad(){
+  if(FTH){ftHistMerge();return;}if(FTH_P)return;
+  FTH_P=fT('archive/futtab_hist.json?'+Math.floor(Date.now()/9e5),12000).then(r=>r&&r.ok?r.json():null).then(j=>{
+    FTH_P=null;if(!j||typeof j!=='object')return;FTH=j;if(ftHistMerge()){try{renderFutTab();}catch(e){}try{window.HomeView&&HomeView.render(true);}catch(e){}}
+  }).catch(()=>{FTH_P=null;});
+}
 /* 📊 期貨籌碼先行指標表(近14個交易日,盤後資料) */
 function renderFutTab(){
   const el=document.getElementById('futTab');
   if(!el)return;
+  try{ftHistLoad();}catch(e){}
   const rows=((DATA.macro||{}).futtab)||[];
   if(!rows.length){
     el.innerHTML='<div class="dim-note" style="border:1px dashed var(--line);border-radius:9px;padding:10px 12px">📊 期貨籌碼先行指標表(外資期OI・選擇權PCR・散戶多空比):將於下一次「每日資料更新」執行後出現(需 update_data.py r144+)。</div>';
@@ -2507,6 +2521,8 @@ function renderFutTab(){
   el.innerHTML=`<div style="background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:10px 12px">
     <div style="font-size:13.5px;font-weight:900;color:var(--amber);letter-spacing:.05em;margin-bottom:6px">📊 期貨籌碼先行指標 <span style="font-weight:400;color:var(--dim);font-size:12px">近 ${rows.length} 個交易日・盤後資料・★ 最新一天${innerWidth<=640?'・往左滑看更多欄位':''}</span></div>
     <div style="overflow-x:auto"><div style="display:grid;grid-template-columns:repeat(12,minmax(68px,auto));min-width:920px;font-size:13px">${hd}${body}</div></div>
+    ${(()=>{const L=rows[rows.length-1];if(!L||L.txf!=null||L.f!=null)return '';   // r1241:最新一天還沒公布 → 說清楚,不要看起來像壞掉
+      return `<div class="dim-note" style="margin-top:8px;color:var(--amber)">★ ${L.d.slice(5).replace('-','/')} 的法人買賣超、期貨與選擇權資料,期交所和證交所大約下午 3 點到 4 點半陸續公布,網站每 20~30 分鐘自動更新一次,稍後就會補上;目前先顯示已有的成交值與總 OI。</div>`;})()}
     <div class="dim-note" style="margin-top:8px">現貨買賣超單位:億元;期OI/留倉:口(正=淨多、負=淨空);<b>外(選)</b>=外資選擇權未平倉淨契約金額(千元,買方−賣方)——外資慣做選擇權賣方收權利金,此值常態為負,重點看「增減方向」:負值快速擴大=避險/壓空加重;<b>前五大/前十大留倉</b>=買方最大5/10家合計−賣方最大5/10家合計(全月份・全部交易人)——市場最大咖的淨方向,常比外資總部位更早轉向;<b>選PCR</b> >100 通常偏多氛圍;<b>韭菜%</b>=小台散戶淨多單佔總未平倉比例——散戶越樂觀(數字越高)行情反轉風險越常抬頭,慣用作反指標。期交所盤後 15:00~16:30 陸續公布,本站每日排程自動抓,★=最新;「—」=該欄當日尚未公布或該來源尚在累積(隔日排程會自動補)。</div>
   </div>`;
 }

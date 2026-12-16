@@ -3251,6 +3251,21 @@ def build_fut_table():
         print(f"  futtab 繼承昨表:{len(_old)} 列")
     except Exception as e:
         print(f"  [warn] futtab 繼承失敗(將全新重建): {e}")
+    # r1241:永久紀錄 archive/futtab_hist.json。12/16 發現 data.json 在這一步之前有時已被改寫、沒有 futtab(log「繼承昨表:0 列」),
+    #   期交所 CSV 備援那天又沒回 → 前五大/前十大留倉等「只有當日源」的欄位整段消失。改成每次都先從永久紀錄補,欄位只補不刪。
+    _FH = "archive/futtab_hist.json"
+    try:
+        with open(_FH, encoding="utf-8") as fp: _hist = json.load(fp)
+        _n0 = 0
+        for d0, r0 in _hist.items():
+            if d0 < (TODAY - dt.timedelta(days=40)).isoformat(): continue
+            cur = T.setdefault(d0, {"d": d0})
+            for k0, v0 in r0.items():
+                if cur.get(k0) is None and v0 is not None: cur[k0] = v0; _n0 += 1
+        print(f"  futtab 永久紀錄補回:{_n0} 格")
+    except FileNotFoundError: _hist = {}
+    except Exception as e:
+        _hist = {}; print(f"  [warn] futtab 永久紀錄讀取: {e}")
 
     # 1. 現貨成交值(TWSE FMTQIK,自帶當月歷史)
     try:
@@ -3549,6 +3564,18 @@ def build_fut_table():
         except Exception as e:
             print(f"  [warn] futtab 大額交易人(CSV): {e}")
 
+    try:                                   # r1241:寫回永久紀錄(新值覆蓋、缺的不刪)
+        for k0, r0 in T.items():
+            if not (len(k0) == 10 and k0[4] == "-" and len(r0) >= 3): continue
+            h0 = _hist.setdefault(k0, {"d": k0})
+            for kk, vv in r0.items():
+                if vv is not None: h0[kk] = vv
+        os.makedirs("archive", exist_ok=True)
+        with open(_FH + ".tmp", "w", encoding="utf-8") as fp:
+            json.dump(dict(sorted(_hist.items())), fp, ensure_ascii=False, separators=(",", ":"))
+        os.replace(_FH + ".tmp", _FH)
+    except Exception as e:
+        print(f"  [warn] futtab 永久紀錄寫入: {e}")
     rows = [T[k] for k in sorted(T.keys()) if k >= (TODAY - dt.timedelta(days=26)).isoformat()]
     rows = [r for r in rows if len(r) >= 3][-14:]
     print(f"  期貨籌碼表:{len(rows)} 個交易日(最新 {rows[-1]['d'] if rows else '—'})")

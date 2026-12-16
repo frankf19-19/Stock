@@ -80,7 +80,7 @@
           num(fx.DXY)!=null?tile('美元指數',fmt(fx.DXY),'','數字越大=美元越強','ix:DXY'):''])||'<div class="hm-empty">指標資料還沒到,稍後自動更新。</div>';
       return;
     }
-    const T=(M.futtab||[]).filter(r=>r&&r.d),R=T[T.length-1],P=T[T.length-2],C=M.credit||null;
+    const T0=(M.futtab||[]).filter(r=>r&&r.d),_ri=(()=>{for(let i=T0.length-1;i>=0;i--)if(T0[i].f!=null||T0[i].txf!=null)return i;return T0.length-1;})(),T=T0.slice(0,_ri+1),R=T[T.length-1],P=T[T.length-2],C=M.credit||null;   // r1241:當天盤後資料還沒公布時,用最近一個有資料的交易日
     const streak=k=>{let n=0,dir=0;for(let i=T.length-1;i>=0;i--){const v=num(T[i][k]);if(v==null||v===0)break;const d=v>0?1:-1;if(!dir)dir=d;if(d!==dir)break;n++;}return n>=2?`連 ${n} 天${n>=T.length?'以上':''}${dir>0?'買超':'賣超'}`:(dir>0?'今天買超':dir<0?'今天賣超':'');};
     const flow=(k,lb)=>R&&num(R[k])!=null?tile(lb,sg(R[k],1,' 億'),col(R[k]),streak(k),'ft:'+k):'';
     const dlt=(k,unit,dec=0)=>P&&num(R[k])!=null&&num(P[k])!=null?`比前一天 ${sg(R[k]-P[k],dec,unit)}`:'';

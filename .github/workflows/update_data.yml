@@ -162,6 +162,7 @@ jobs:
           commit_push() {
             fold_log
             git add -A data.json k c
+            [ -f archive/futtab_hist.json ] && git add archive/futtab_hist.json   # r1241:期貨籌碼表永久紀錄
             [ -f tdcc.json ] && git add tdcc.json
             [ -f etf_hold.json ] && git add etf_hold.json
             [ -f etf_rev.json ] && git add etf_rev.json
