@@ -1,11 +1,11 @@
 {
- "updated": "2026-12-22 04:43",
+ "updated": "2026-12-22 13:23",
  "stocks": 1898,
  "hz": {
   "1": {
    "buy": {
-    "brokers": 42983,
-    "events": 140879,
+    "brokers": 42970,
+    "events": 140803,
     "excess_avg": -0.02,
     "excess_wavg": 0.0,
     "excess_med": -0.02,
@@ -13,8 +13,8 @@
     "pos_share": 49.2
    },
    "ctl_b": {
-    "brokers": 229087,
-    "events": 1217866,
+    "brokers": 229081,
+    "events": 1217401,
     "excess_avg": -0.01,
     "excess_wavg": 0.01,
     "excess_med": 0.0,
@@ -22,8 +22,8 @@
     "pos_share": 49.7
    },
    "sell": {
-    "brokers": 58306,
-    "events": 167481,
+    "brokers": 58310,
+    "events": 167537,
     "excess_avg": 0.0,
     "excess_wavg": -0.0,
     "excess_med": -0.02,
@@ -31,8 +31,8 @@
     "pos_share": 49.3
    },
    "ctl_s": {
-    "brokers": 240254,
-    "events": 1114314,
+    "brokers": 240227,
+    "events": 1113831,
     "excess_avg": 0.02,
     "excess_wavg": -0.0,
     "excess_med": -0.01,
@@ -42,8 +42,8 @@
   },
   "3": {
    "buy": {
-    "brokers": 44217,
-    "events": 160123,
+    "brokers": 44214,
+    "events": 160030,
     "excess_avg": 0.07,
     "excess_wavg": 0.03,
     "excess_med": 0.02,
@@ -51,8 +51,8 @@
     "pos_share": 50.2
    },
    "ctl_b": {
-    "brokers": 225178,
-    "events": 1190327,
+    "brokers": 225165,
+    "events": 1189892,
     "excess_avg": 0.04,
     "excess_wavg": 0.02,
     "excess_med": 0.02,
@@ -60,46 +60,46 @@
     "pos_share": 50.4
    },
    "sell": {
-    "brokers": 58629,
-    "events": 171674,
+    "brokers": 58615,
+    "events": 171601,
     "excess_avg": 0.06,
     "excess_wavg": 0.0,
     "excess_med": -0.02,
-    "hit_avg": 56.2,
+    "hit_avg": 56.3,
     "pos_share": 49.5
    },
    "ctl_s": {
-    "brokers": 236828,
-    "events": 1102056,
+    "brokers": 236817,
+    "events": 1101712,
     "excess_avg": 0.06,
     "excess_wavg": -0.0,
     "excess_med": 0.01,
-    "hit_avg": 55.4,
+    "hit_avg": 55.5,
     "pos_share": 50.2
    }
   },
   "5": {
    "buy": {
-    "brokers": 43121,
-    "events": 159484,
+    "brokers": 43112,
+    "events": 159407,
     "excess_avg": 0.17,
     "excess_wavg": 0.08,
     "excess_med": 0.07,
-    "hit_avg": 41.2,
+    "hit_avg": 41.1,
     "pos_share": 50.8
    },
    "ctl_b": {
-    "brokers": 223814,
-    "events": 1183570,
+    "brokers": 223807,
+    "events": 1183155,
     "excess_avg": 0.08,
     "excess_wavg": 0.03,
     "excess_med": 0.05,
     "hit_avg": 38.7,
-    "pos_share": 51.0
+    "pos_share": 51.1
    },
    "sell": {
-    "brokers": 53118,
-    "events": 153749,
+    "brokers": 53115,
+    "events": 153678,
     "excess_avg": 0.08,
     "excess_wavg": 0.0,
     "excess_med": 0.0,
@@ -107,8 +107,8 @@
     "pos_share": 49.9
    },
    "ctl_s": {
-    "brokers": 239340,
-    "events": 1112250,
+    "brokers": 239315,
+    "events": 1111914,
     "excess_avg": 0.07,
     "excess_wavg": -0.0,
     "excess_med": 0.03,
@@ -118,8 +118,8 @@
   },
   "10": {
    "buy": {
-    "brokers": 44454,
-    "events": 170672,
+    "brokers": 44463,
+    "events": 170639,
     "excess_avg": 0.16,
     "excess_wavg": 0.03,
     "excess_med": -0.05,
@@ -127,26 +127,26 @@
     "pos_share": 49.5
    },
    "ctl_b": {
-    "brokers": 215971,
-    "events": 1151689,
+    "brokers": 215986,
+    "events": 1151790,
     "excess_avg": 0.05,
     "excess_wavg": -0.01,
     "excess_med": -0.01,
     "hit_avg": 34.4,
-    "pos_share": 49.8
+    "pos_share": 49.7
    },
    "sell": {
-    "brokers": 50688,
-    "events": 151449,
+    "brokers": 50675,
+    "events": 151418,
     "excess_avg": -0.02,
     "excess_wavg": -0.1,
-    "excess_med": -0.15,
+    "excess_med": -0.16,
     "hit_avg": 64.3,
     "pos_share": 48.4
    },
    "ctl_s": {
-    "brokers": 234360,
-    "events": 1094341,
+    "brokers": 234383,
+    "events": 1094428,
     "excess_avg": 0.01,
     "excess_wavg": -0.04,
     "excess_med": -0.07,
@@ -156,46 +156,46 @@
   },
   "20": {
    "buy": {
-    "brokers": 40746,
-    "events": 151472,
-    "excess_avg": 0.23,
-    "excess_wavg": 0.1,
-    "excess_med": 0.08,
-    "hit_avg": 32.3,
+    "brokers": 41125,
+    "events": 153748,
+    "excess_avg": 0.25,
+    "excess_wavg": 0.09,
+    "excess_med": 0.09,
+    "hit_avg": 32.6,
     "pos_share": 50.5
    },
    "ctl_b": {
-    "brokers": 193597,
-    "events": 963868,
-    "excess_avg": 0.1,
-    "excess_wavg": -0.03,
+    "brokers": 195044,
+    "events": 977255,
+    "excess_avg": 0.12,
+    "excess_wavg": -0.04,
     "excess_med": 0.03,
-    "hit_avg": 29.9,
+    "hit_avg": 30.2,
     "pos_share": 50.3
    },
    "sell": {
-    "brokers": 44500,
-    "events": 127183,
+    "brokers": 44797,
+    "events": 129125,
     "excess_avg": -0.05,
     "excess_wavg": -0.15,
     "excess_med": -0.17,
-    "hit_avg": 69.4,
-    "pos_share": 48.7
+    "hit_avg": 69.1,
+    "pos_share": 48.8
    },
    "ctl_s": {
-    "brokers": 211325,
-    "events": 918881,
-    "excess_avg": -0.05,
+    "brokers": 212697,
+    "events": 932659,
+    "excess_avg": -0.04,
     "excess_wavg": -0.07,
     "excess_med": -0.08,
-    "hit_avg": 68.9,
+    "hit_avg": 68.6,
     "pos_share": 49.2
    }
   }
  },
  "起漲分點(驗證期)": {
-  "brokers": 44454,
-  "events": 170672,
+  "brokers": 44463,
+  "events": 170639,
   "excess_avg": 0.16,
   "excess_wavg": 0.03,
   "excess_med": -0.05,
@@ -203,26 +203,26 @@
   "pos_share": 49.5
  },
  "對照:一般買方券商": {
-  "brokers": 215971,
-  "events": 1151689,
+  "brokers": 215986,
+  "events": 1151790,
   "excess_avg": 0.05,
   "excess_wavg": -0.01,
   "excess_med": -0.01,
   "hit_avg": 34.4,
-  "pos_share": 49.8
+  "pos_share": 49.7
  },
  "出貨分點(驗證期)": {
-  "brokers": 50688,
-  "events": 151449,
+  "brokers": 50675,
+  "events": 151418,
   "excess_avg": -0.02,
   "excess_wavg": -0.1,
-  "excess_med": -0.15,
+  "excess_med": -0.16,
   "hit_avg": 64.3,
   "pos_share": 48.4
  },
  "對照:一般賣方券商": {
-  "brokers": 234360,
-  "events": 1094341,
+  "brokers": 234383,
+  "events": 1094428,
   "excess_avg": 0.01,
   "excess_wavg": -0.04,
   "excess_med": -0.07,
