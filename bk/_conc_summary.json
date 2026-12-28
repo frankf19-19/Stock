@@ -1,14 +1,14 @@
 {
- "updated": "2026-12-28 05:07",
+ "updated": "2026-12-28 12:04",
  "stocks": 1898,
  "types": {
   "順勢型": {
-   "n": 123,
-   "passed": 22
+   "n": 126,
+   "passed": 23
   },
   "反指標型": {
-   "n": 396,
-   "passed": 125
+   "n": 393,
+   "passed": 118
   },
   "不敏感": {
    "n": 1379,
@@ -19,7 +19,7 @@
    "passed": 0
   }
  },
- "test_hit_avg": 50.4,
- "null_pass_rate": 5.9,
- "real_pass_rate": 7.7
+ "test_hit_avg": 50.2,
+ "null_pass_rate": 4.8,
+ "real_pass_rate": 7.4
 }
