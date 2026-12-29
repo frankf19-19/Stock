@@ -1,5 +1,5 @@
 {
- "ts": "2026-12-29T14:21:56.416746",
+ "ts": "2026-12-29T20:57:31.751736",
  "steps": [
   {
    "s": "mi_margn_positional",
@@ -92,13 +92,8 @@
    "nonzero": 1127
   },
   {
-   "s": "tpex_probe_fail",
-   "u": "www.tpex.org.tw/www/zh-tw/margin/balance",
-   "e": "HTTP Error 525: <none>"
-  },
-  {
    "s": "tpex_margin_ok",
-   "u": "ing/margin_balance/margin_bal_result.php",
+   "u": "www.tpex.org.tw/www/zh-tw/margin/balance",
    "n": 931
   }
  ],
