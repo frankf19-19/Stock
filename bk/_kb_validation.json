@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-29 13:13",
+ "updated": "2026-12-30 01:00",
  "stocks": 1898,
  "hz": {
   "1": {
@@ -157,7 +157,7 @@
   "20": {
    "buy": {
     "brokers": 42232,
-    "events": 163055,
+    "events": 163058,
     "excess_avg": 0.24,
     "excess_wavg": 0.07,
     "excess_med": 0.1,
@@ -165,8 +165,8 @@
     "pos_share": 50.5
    },
    "ctl_b": {
-    "brokers": 199254,
-    "events": 1036445,
+    "brokers": 199255,
+    "events": 1036455,
     "excess_avg": 0.13,
     "excess_wavg": -0.03,
     "excess_med": 0.02,
@@ -175,7 +175,7 @@
    },
    "sell": {
     "brokers": 45865,
-    "events": 136541,
+    "events": 136542,
     "excess_avg": -0.09,
     "excess_wavg": -0.18,
     "excess_med": -0.23,
@@ -183,8 +183,8 @@
     "pos_share": 48.2
    },
    "ctl_s": {
-    "brokers": 217512,
-    "events": 988965,
+    "brokers": 217514,
+    "events": 988977,
     "excess_avg": -0.04,
     "excess_wavg": -0.07,
     "excess_med": -0.1,
