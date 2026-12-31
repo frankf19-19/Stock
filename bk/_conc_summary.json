@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-31 13:29",
+ "updated": "2026-12-31 16:36",
  "stocks": 1898,
  "types": {
   "順勢型": {
@@ -20,6 +20,6 @@
   }
  },
  "test_hit_avg": 50.2,
- "null_pass_rate": 4.1,
+ "null_pass_rate": 4.6,
  "real_pass_rate": 7.4
 }
