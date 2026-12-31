@@ -1,5 +1,5 @@
 {
- "ts": "2026-12-30T20:26:32.186803",
+ "ts": "2026-12-31T14:21:58.386962",
  "steps": [
   {
    "s": "mi_margn_positional",
@@ -16,7 +16,7 @@
   },
   {
    "s": "twse_margin",
-   "n": 1321
+   "n": 1320
   },
   {
    "s": "twt93u_positional",
@@ -88,8 +88,8 @@
   {
    "s": "twse_daytrade_ok",
    "tag": "legacy",
-   "n": 1256,
-   "nonzero": 1104
+   "n": 1257,
+   "nonzero": 1136
   },
   {
    "s": "tpex_margin_ok",
@@ -98,6 +98,6 @@
   }
  ],
  "verdict": [
-  "OK(2255 檔)"
+  "OK(2254 檔)"
  ]
 }
