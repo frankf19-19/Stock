@@ -35,7 +35,7 @@ jobs:
         env:
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
           PYTHONUNBUFFERED: "1"
-          BACKFILL: ${{ github.event.inputs.backfill || '0' }}
+          BACKFILL: ${{ github.event.inputs.backfill || '1' }}   # r1243:排程每班順手重聽 1 集舊版(非 v5)的,直到近 20 集都是新版;都重聽完就零成本
         run: python listen_gooaye.py
       - name: 提交結果
         run: |

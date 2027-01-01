@@ -12,7 +12,7 @@ r1242(2027-01-01)整支重寫。原因:舊版把整集 50 分鐘的音檔一次�
   3. 整理文字由程式把各段照順序拼起來(不再請模型「總結」——那一步最容易編)。業配段落整段丟掉。
   4. 個股:代號對站內股票名單(名稱與代號對不上就以名稱為準,查不到就不寫代號);沒有原話的不收。
 需要 Secret:GEMINI_KEY(免費 Gemini 金鑰)。排程:每 2 小時(gooaye.yml)。
-環境變數 BACKFILL=N:除了最新一集,再把最近 N 集裡還不是分段聆聽版(v4)的重聽。"""
+環境變數 BACKFILL=N:近 20 集裡還不是逐字稿版(v5)的,由新到舊這一班重聽 N 集(最多 5)。排程預設 1。"""
 import base64, glob, json, os, re, subprocess, sys, tempfile, time
 import requests
 
@@ -119,6 +119,7 @@ JSON 欄位:
 
 嚴格規則:
 1. 業配/廣告裡出現的品牌、產品、公司,一律不可以放進 stocks。
+   不是投資標的的東西(酒、餐廳、旅遊景點、日用品、球隊、人名)也不可以放進 stocks,就算他說便宜、值得買。
 2. 聽眾來信裡提到的股票,只有主持人有回應自己的看法才列,stance 依主持人的回答。
 3. 他沒講的不要補。這一段如果完全沒談到投資標的,stocks 就給空陣列——這很正常,不要硬湊。
 4. 不要寫任何你從別處知道、但他在這段沒說的公司近況、財報或展望。"""
@@ -295,6 +296,7 @@ def digest(ep, by_name, by_code):
                 if o["h"] == "沒說" and str(x.get("holds") or "") in ("有持有", "有買進", "有賣出或減碼"): o["h"] = x["holds"]
                 continue
             h = str(x.get("holds") or "沒說"); h = h if h in ("有持有", "有買進", "有賣出或減碼") else "沒說"
+            if not code: mkt = ""                          # 沒有代號就不標市場(日股、未上市等)
             o = {"n": 1, "name": name, "c": code, "mkt": mkt, "ty": ty, "st": stance, "h": h, "q": quote[:80],
                  "w": str(x.get("why") or "").strip()[:120], "min": p["a"]}
             seen[key] = o; picks.append(o)
@@ -357,11 +359,11 @@ def main():
     except Exception: pass
     v4 = {x.get("t") for x in (old.get("eps") or []) if x.get("v4") and (x.get("v") or 0) >= 5}
     back = int(os.environ.get("BACKFILL") or 0)
-    todo = [e for e in feed[:max(1, back)] if e["t"] not in v4]
+    todo = [e for e in feed[:20 if back else 1] if e["t"] not in v4][:max(1, min(back, 5))]   # 由新到舊,一班最多 5 集(90 分鐘上限)
     if not todo: log("最新集已是分段聆聽版,結束(零成本)。"); return
     by_name, by_code = stock_book()
     recs, fail = [], 0
-    for e in todo[:6]:                                     # 一班最多 6 集(免費額度與 90 分鐘上限)
+    for e in todo:
         log(f"▶ {e['t']}({e['dt'][:10]})")
         try: rec = digest(e, by_name, by_code)
         except Exception as ex: log(f"  ✗ 例外:{str(ex)[:200]}"); rec = None
