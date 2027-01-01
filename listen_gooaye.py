@@ -1,251 +1,278 @@
-"""股癌最新集自動聆聽整理 → gooaye.json
-流程:iTunes 查最新集 → 同集已整理過就直接結束(零成本)
-      → 優先找 YouTube 版;找不到(機房被 YouTube 擋是常態)→ 路線C:
-        iTunes episodeUrl 直下 mp3 → Gemini Files API 上傳 → 聆聽整理。
-需要 Secret:GEMINI_KEY(免費 Gemini 金鑰)。排程:每 2 小時(gooaye.yml)。"""
-import json, os, re, sys, time
+"""股癌每集「分段聆聽」整理 → gooaye.json(整理文字)+ gooaye_picks.json(他提到的個股,結構化)
+
+r1242(2027-01-01)整支重寫。原因:舊版把整集 50 分鐘的音檔一次丟給模型,模型只聽了開頭幾分鐘
+(業配+閒聊),後面整段是憑常識編的:EP727 把「華碩服務 Plus」業配當成個股偏多、EP726 實際在講
+美國 S.6088 出口管制與浸潤式 DUV,整理卻寫成「台積電/記憶體族群/散熱族群 偏多」——後兩個還是
+提示詞裡的範例字眼被照抄。這違反「網站不能給錯誤訊息」。
+
+新做法(每一步都有檢查,過不了就不存檔,寧可沒有也不要錯的):
+  1. 節目 RSS 取集數與 mp3 → ffmpeg 切成每段 10 分鐘(單聲道 16k,約 2.4 MB)。
+  2. 每段各問一次 Gemini,只准寫「這一段實際聽到的」,回 JSON:主題、市場看法、提到的個股(要附原話)。
+     檢查:模型回報的輸入 token 數要跟音檔長度對得上(沒讀到音檔就不算)、要有主題內容。
+  3. 整理文字由程式把各段照順序拼起來(不再請模型「總結」——那一步最容易編)。業配段落整段丟掉。
+  4. 個股:代號對站內股票名單(名稱與代號對不上就以名稱為準,查不到就不寫代號);沒有原話的不收。
+需要 Secret:GEMINI_KEY(免費 Gemini 金鑰)。排程:每 2 小時(gooaye.yml)。
+環境變數 BACKFILL=N:除了最新一集,再把最近 N 集裡還不是分段聆聽版(v4)的重聽。"""
+import base64, glob, json, os, re, subprocess, sys, tempfile, time
 import requests
 
-GA_ID = "1500839292"
-KEY   = os.environ.get("GEMINI_KEY", "").strip()
-MODEL = "gemini-2.5-flash"
-OUT   = "gooaye.json"
-UA    = {"User-Agent": "Mozilla/5.0 (gooaye-digest; personal dashboard)"}
+GA_ID  = "1500839292"
+KEY    = os.environ.get("GEMINI_KEY", "").strip()
+MODELS = ["gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]   # 免費額度各自獨立:限流/過載就換下一個
+OUT    = "gooaye.json"
+PICKS  = "gooaye_picks.json"
+UA     = {"User-Agent": "Mozilla/5.0 (gooaye-digest; personal dashboard)"}
+SEG    = 600          # 每段秒數
+TOK_PER_SEC = 32      # Gemini 音訊:每秒約 32 token
+STANCES = ("偏多", "偏空", "中性", "只是舉例")
 
 def log(*a): print(*a, flush=True)
 
-def newest_episode():
-    """r494:改走節目 RSS(權威源、零快取延遲;前端就是這樣即時看到新集的)。
-       Apple episode lookup 有數小時邊緣快取,曾造成 EP684 上片10小時後端仍看到 EP683。"""
-    try:
-        j = requests.get(f"https://itunes.apple.com/lookup?id={GA_ID}",
-                         headers=UA, timeout=20).json()
-        feed = ((j.get("results") or [{}])[0]).get("feedUrl")
-        if feed:
-            xml = requests.get(feed, headers=UA, timeout=25).text
-            m = re.search(r"<item>(.*?)</item>", xml, re.S)          # RSS 首項=最新集
-            if m:
-                blk = m.group(1)
-                def tag(t):
-                    mm = re.search(rf"<{t}[^>]*>(.*?)</{t}>", blk, re.S)
-                    v = (mm.group(1) if mm else "").strip()
-                    v = re.sub(r"^<!\[CDATA\[(.*)\]\]>$", r"\1", v, flags=re.S).strip()
-                    return v
-                title = tag("title")
-                enc = (re.search(r'<enclosure[^>]*url="([^"]+)"', blk) or [None, ""])[1]
-                link = tag("link")
-                pub = tag("pubDate")
-                iso = ""
-                try:
-                    from email.utils import parsedate_to_datetime
-                    iso = parsedate_to_datetime(pub).strftime("%Y-%m-%dT%H:%M:%SZ")
-                except Exception: pass
-                if title:
-                    log(f"  RSS 最新集:{title}")
-                    return {"trackName": title, "releaseDate": iso,
-                            "episodeUrl": enc, "trackViewUrl": link or enc}
-    except Exception as e:
-        log(f"  RSS 路失敗({e}),退回 iTunes episode lookup")
-    j = requests.get(f"https://itunes.apple.com/lookup?id={GA_ID}&entity=podcastEpisode&limit=5&country=tw",
-                     headers=UA, timeout=20).json()
-    eps = [x for x in j.get("results", []) if x.get("kind") == "podcast-episode"]
-    eps.sort(key=lambda x: x.get("releaseDate", ""), reverse=True)
-    return eps[0] if eps else None
-
-def yt_title(url):
-    """oEmbed 驗證影片標題(免金鑰)"""
-    try:
-        j = requests.get("https://www.youtube.com/oembed",
-                         params={"url": url, "format": "json"}, headers=UA, timeout=15).json()
-        return j.get("title", "")
-    except Exception:
-        return ""
-
-def youtube_url(ep_no):
-    # 路線 A:頻道頁 → 頻道ID → RSS(加 CONSENT cookie 繞同意頁)
-    cid = None
-    for pu in ["https://www.youtube.com/@Gooaye/videos", "https://www.youtube.com/@Gooaye"]:
+# ── 集數(節目 RSS:權威源、零快取延遲) ─────────────────────────────
+def episodes(limit=30):
+    j = requests.get(f"https://itunes.apple.com/lookup?id={GA_ID}", headers=UA, timeout=20).json()
+    feed = ((j.get("results") or [{}])[0]).get("feedUrl")
+    if not feed: return []
+    xml = requests.get(feed, headers=UA, timeout=40).text
+    out = []
+    for blk in re.findall(r"<item>(.*?)</item>", xml, re.S)[:limit]:
+        def tag(t):
+            mm = re.search(rf"<{t}[^>]*>(.*?)</{t}>", blk, re.S)
+            v = (mm.group(1) if mm else "").strip()
+            return re.sub(r"^<!\[CDATA\[(.*)\]\]>$", r"\1", v, flags=re.S).strip()
+        title = tag("title")
+        enc = (re.search(r'<enclosure[^>]*url="([^"]+)"', blk) or [None, ""])[1].replace("&amp;", "&")
+        iso = ""
         try:
-            page = requests.get(pu, headers=UA, timeout=20,
-                                cookies={"CONSENT": "YES+cb", "SOCS": "CAI"}).text
-            cid = (re.search(r'"channelId":"(UC[\w-]{22})"', page) or
-                   re.search(r'channel_id=(UC[\w-]{22})', page) or [None, None])[1]
-            if cid: break
-        except Exception as e:
-            log(f"  頻道頁 {pu} 失敗:{e}")
-    if cid:
-        try:
-            xml = requests.get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}",
-                               headers=UA, timeout=20).text
-            for m in re.finditer(r"<entry>(.*?)</entry>", xml, re.S):
-                blk = m.group(1)
-                t = (re.search(r"<title>(.*?)</title>", blk) or [None, ""])[1]
-                if re.search(rf"EP\s?{ep_no}\b", t, re.I):
-                    u = (re.search(r'href="(https://www\.youtube\.com/watch\?v=[\w-]+)"', blk) or [None, None])[1]
-                    if u:
-                        log(f"  路線A(頻道RSS)找到:{u}")
-                        return u
-        except Exception as e:
-            log(f"  頻道 RSS 失敗:{e}")
-    else:
-        log("  路線A:抓不到頻道 ID(機房可能被 YouTube 擋)")
-    # 路線 B:請 Gemini 上網搜尋影片網址,再用 oEmbed 驗證標題含集數
-    try:
-        body = {"contents": [{"role": "user", "parts": [{"text":
-            f"搜尋台股 Podcast「股癌 Gooaye」EP{ep_no} 在 YouTube 官方頻道(@Gooaye)的完整影片。"
-            f"只回覆一行影片網址(https://www.youtube.com/watch?v=開頭),不要任何其他文字。"}]}],
-            "tools": [{"google_search": {}}],
-            "generationConfig": {"maxOutputTokens": 100}}
-        r = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key={KEY}",
-            json=body, timeout=60)
-        txt = "".join(p.get("text", "") for p in
-              ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
-        u = (re.search(r"https://www\.youtube\.com/watch\?v=[\w-]{6,}", txt) or [None])[0]
-        if u:
-            t = yt_title(u)
-            if re.search(rf"EP\s?{ep_no}\b", t, re.I):
-                log(f"  路線B(Gemini搜尋)找到並驗證:{u}({t[:40]})")
-                return u
-            log(f"  路線B找到 {u} 但標題不符({t[:40]}),棄用")
-    except Exception as e:
-        log(f"  路線B失敗:{e}")
-    return None
-
-def gemini_upload_audio(mp3_url):
-    """路線C:下載 podcast mp3 → Gemini Files API resumable 上傳 → 等 ACTIVE → 回 (uri, mime)"""
-    log(f"  路線C:下載音檔 {mp3_url[:90]}…")
-    ar = requests.get(mp3_url, headers=UA, timeout=300)
-    ar.raise_for_status()
-    data = ar.content
-    mime = (ar.headers.get("Content-Type", "audio/mpeg").split(";")[0].strip()) or "audio/mpeg"
-    if not mime.startswith("audio/"): mime = "audio/mpeg"
-    log(f"  音檔 {len(data)/1e6:.1f} MB({mime}),上傳 Gemini Files…")
-    r = requests.post(
-        f"https://generativelanguage.googleapis.com/upload/v1beta/files?key={KEY}",
-        headers={"X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
-                 "X-Goog-Upload-Header-Content-Length": str(len(data)),
-                 "X-Goog-Upload-Header-Content-Type": mime,
-                 "Content-Type": "application/json"},
-        json={"file": {"display_name": "gooaye_ep"}}, timeout=60)
-    up = r.headers.get("X-Goog-Upload-URL") or r.headers.get("x-goog-upload-url")
-    if not up:
-        log(f"  ✗ Files 起始失敗 {r.status_code}: {r.text[:200]}"); return None, None
-    r2 = requests.post(up, headers={"X-Goog-Upload-Command": "upload, finalize",
-                                    "X-Goog-Upload-Offset": "0"},
-                       data=data, timeout=900)
-    fj = (r2.json() or {}).get("file", {})
-    name, uri, state = fj.get("name"), fj.get("uri"), fj.get("state")
-    for _ in range(60):                                   # 等處理完成(長音檔約數十秒~數分)
-        if state == "ACTIVE": break
-        time.sleep(6)
-        try:
-            fj = requests.get(f"https://generativelanguage.googleapis.com/v1beta/{name}?key={KEY}",
-                              timeout=30).json()
-            state = fj.get("state")
+            from email.utils import parsedate_to_datetime
+            iso = parsedate_to_datetime(tag("pubDate")).strftime("%Y-%m-%dT%H:%M:%SZ")
         except Exception: pass
-    if state != "ACTIVE":
-        log(f"  ✗ 音檔處理未完成(state={state})"); return None, None
-    log("  ✓ 音檔就緒")
-    return (fj.get("uri") or uri), mime
+        ep_no = (re.search(r"EP\s?(\d+)", title, re.I) or [None, None])[1]
+        if title and enc and ep_no:
+            out.append({"t": title, "ep": ep_no, "dt": iso, "mp3": enc, "link": tag("link") or enc})
+    return out
 
-def listen(yt, title):
-    body = {"contents": [{"role": "user", "parts": [
-        ({"file_data": {"file_uri": yt[0], "mime_type": yt[1]}} if isinstance(yt, tuple)
-         else {"file_data": {"file_uri": yt}}),
-        {"text": f"""請完整聽完這一集台股 Podcast「股癌」({title}),用繁體中文寫一份「聽完可以不用再聽」等級的詳細整理,總長 800~1500 字,直接開始不要開場白。
-重要:如果你實際上拿不到或聽不到這個影片/音檔的內容(例如影片還在處理、無法存取、只有封面或靜音),請只回覆一行「NO_AUDIO」,絕對不要憑標題或常識編一份看起來像的整理。
-
-格式要求:
-## 依節目順序,每個主題一個段落
-每段:**主題小標** + 他實際講了什麼(3~5 句,務必包含他舉的具體例子、數字、公司名、比喻)+ 他的結論或立場是什麼。不要只寫一句話標題,要寫出內容本身。
-
-## 市場/總經觀點
-他對大盤、產業循環、資金環境的判斷,以及**他給的理由**(不是只寫結論)。
-
-## 提及的個股與族群(有講才寫,沒講就整段省略)
-每檔一個項目,格式固定:* **股名(代號)**:偏多/偏空/中性。他怎麼說的(原話意思)+他的邏輯。
-產業/族群也要各列一項(例如 **記憶體族群**、**散熱族群**、**CPU 漲價受害股**),同樣標偏多/偏空/中性。
-只是舉例帶過、沒有表態的標「中性(舉例)」;不確定代號就只寫股名,不要猜。
-
-## 值得追蹤的後續(有才寫)
-
-規則:純閒聊哏可以一句帶過;業配段落完全跳過;他沒講的不要腦補;聽不清楚的段落註明。最後一行固定:AI 聆聽全集整理,觀點屬節目主持人,非投資建議。"""}]}],
-        "generationConfig": {"maxOutputTokens": 8192}}
-    r = None
-    for att in range(1, 4):                               # r493:長音檔常超過10分鐘——上限25分+逾時重試(檔案已在雲端,重試通常快)
+# ── 切段 ─────────────────────────────────────────────────────────────
+def split_audio(mp3_url):
+    log(f"  下載音檔 {mp3_url[:80]}…")
+    ar = requests.get(mp3_url, headers=UA, timeout=300); ar.raise_for_status()
+    d = tempfile.mkdtemp(prefix="ga_")
+    src = os.path.join(d, "in.mp3")
+    with open(src, "wb") as f: f.write(ar.content)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-ac", "1", "-ar", "16000", "-b:a", "32k",
+                    "-f", "segment", "-segment_time", str(SEG), "-reset_timestamps", "1", os.path.join(d, "c%02d.mp3")],
+                   check=True, timeout=900)
+    segs = []
+    for p in sorted(glob.glob(os.path.join(d, "c*.mp3"))):
         try:
-            r = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key={KEY}",
-                json=body, timeout=1500)
-            if r.ok: break
+            dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", p],
+                                       capture_output=True, text=True, timeout=60).stdout.strip() or 0)
+        except Exception: dur = 0
+        if dur >= 20: segs.append((open(p, "rb").read(), dur))
+    log(f"  音檔 {len(ar.content)/1e6:.1f} MB → {len(segs)} 段,共 {sum(x[1] for x in segs)/60:.0f} 分鐘")
+    return segs
+
+# ── 每段聆聽 ─────────────────────────────────────────────────────────
+PROMPT = """這是台股 Podcast「股癌」(主持人謝孟恭){title} 的第 {k}/{n} 段,大約是節目的第 {a}~{b} 分鐘。
+請「只根據你在這段音檔裡實際聽到的話」作答,用繁體中文,輸出一個 JSON 物件,不要有其他文字。
+{prev}
+JSON 欄位:
+- "heard": 你有沒有實際聽到這段音檔的人聲內容(true/false)。聽不到就只回 {{"heard": false}}。
+- "first": 這一段開頭主持人講的第一句話(照他說的,10~30 字)。
+- "topics": 陣列,依時間順序,每個主題一個物件:
+    "title": 小標(10 字內);
+    "detail": 他實際講了什麼,3~6 句,要有他講的具體數字、公司名、事件、比喻和他的結論;
+    "ad": 這個主題是不是廠商業配/廣告/贊助(true/false)。節目開頭通常有一段業配。
+- "market": 他在這一段對大盤、資金、產業循環的判斷和他給的理由(2~5 句)。這一段沒講就給空字串。
+- "stocks": 陣列,他在這一段「以投資的角度」談到的上市櫃公司、美股公司或產業族群,每個一個物件:
+    "name": 公司名或族群名(照他說的;公司請寫常用簡稱);
+    "code": 台股 4 碼代號或美股代號;你不確定就給空字串,不可以猜;
+    "type": "個股" 或 "族群";
+    "stance": 他的態度,只能是 "偏多"、"偏空"、"中性"、"只是舉例" 其中之一;
+    "holds": 他有沒有說自己的部位,只能是 "有持有"、"有買進"、"有賣出或減碼"、"沒說" 其中之一;
+    "quote": 他講到這個標的時的原話(照他說的,15~60 字);
+    "why": 他的理由或邏輯(1~2 句)。
+- "follow": 陣列,他說接下來要觀察的事件或數據(每項一句);沒有就給空陣列。
+
+嚴格規則:
+1. 業配/廣告裡出現的品牌、產品、公司,一律不可以放進 stocks。
+2. 聽眾來信裡提到的股票,只有主持人有回應自己的看法才列,stance 依主持人的回答。
+3. 他沒講的不要補。這一段如果完全沒談到投資標的,stocks 就給空陣列——這很正常,不要硬湊。
+4. 不要寫任何你從別處知道、但他在這段沒說的公司近況、財報或展望。"""
+
+def ask(audio, dur, prompt):
+    """回 (obj, model) 或 (None, None)。檢查輸入 token 數:沒真的讀到音檔就不算。"""
+    body = {"contents": [{"role": "user", "parts": [
+                {"inline_data": {"mime_type": "audio/mp3", "data": base64.b64encode(audio).decode()}}, {"text": prompt}]}],
+            "generationConfig": {"maxOutputTokens": 8192, "temperature": 0.2, "responseMimeType": "application/json",
+                                 "thinkingConfig": {"thinkingBudget": 0}}}
+    need = dur * TOK_PER_SEC * 0.6
+    for model in MODELS:
+        for att in range(1, 4):
+            try:
+                r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={KEY}", json=body, timeout=600)
+            except Exception as e:
+                log(f"    {model} 第{att}次連線異常:{str(e)[:80]}"); time.sleep(20); continue
             if r.status_code in (429, 500, 502, 503):
-                log(f"  第{att}次 Gemini {r.status_code},60秒後重試…"); time.sleep(60); continue
-            log(f"✗ Gemini {r.status_code}: {r.text[:300]}"); sys.exit(1)
-        except requests.exceptions.Timeout:
-            log(f"  第{att}次讀取逾時(1500s),重試…")
-        except Exception as e:
-            log(f"  第{att}次連線異常:{e},60秒後重試…"); time.sleep(60)
-    if r is None or not r.ok:
-        log("✗ Gemini 連續失敗,下次排程再試。"); sys.exit(1)
-    parts = ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
-    return "".join(p.get("text", "") for p in parts).strip()
+                log(f"    {model} 第{att}次 {r.status_code}" + (",45 秒後重試" if att < 3 else ",換下一個模型")); time.sleep(45 if att < 3 else 2); continue
+            if not r.ok:
+                log(f"    ✗ {model} {r.status_code}: {r.text[:160]},換下一個模型"); break
+            j = r.json()
+            tok = (j.get("usageMetadata") or {}).get("promptTokenCount") or 0
+            cand = (j.get("candidates") or [{}])[0]
+            txt = "".join(p.get("text", "") for p in ((cand.get("content") or {}).get("parts") or [])).strip()
+            txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt)
+            try: obj = json.loads(txt)
+            except Exception:
+                log(f"    {model} 回的不是 JSON(finishReason={cand.get('finishReason')},{len(txt)} 字),重試"); time.sleep(8); continue
+            if isinstance(obj, list): obj = obj[0] if obj and isinstance(obj[0], dict) else {}
+            if tok < need:
+                log(f"    ✗ {model} 輸入只有 {tok} token(這段音檔至少要 {need:.0f})→ 沒讀到音檔,不採用"); break
+            if not obj.get("heard") or not obj.get("topics"):
+                log(f"    {model} 說沒聽到內容,換下一個模型"); break
+            return obj, model
+    return None, None
+
+# ── 代號校對(站內股票名單) ──────────────────────────────────────────
+def stock_book():
+    by_name, by_code = {}, {}
+    try:
+        for s in json.load(open("data.json", encoding="utf-8")).get("stocks") or []:
+            if s.get("market") != "TW" or not s.get("id"): continue
+            by_code[str(s["id"])] = s.get("name") or ""
+            for nm in {s.get("name"), s.get("full")}:
+                if nm: by_name[nm] = str(s["id"])
+    except Exception as e: log(f"  [warn] 讀不到站內股票名單:{e}")
+    return by_name, by_code
+
+def fix_code(name, code, by_name, by_code):
+    """回 (code, 市場)。台股:名稱對得到就用名單的代號;模型給的代號跟名稱對不上就丟掉代號。"""
+    name = (name or "").strip(); code = (code or "").strip().upper()
+    base = re.sub(r"[\s\-‐–]*(KY|DR|\*)$", "", name)
+    for nm in (name, base, name + "-KY"):
+        if nm in by_name: return by_name[nm], "TW"
+    if re.fullmatch(r"\d{4,6}[A-Z]?", code):
+        real = by_code.get(code, "")
+        if real and (real in name or base in real or name in real): return code, "TW"
+        return "", "TW"                                   # 代號與名稱對不上:不寫代號(不猜)
+    if re.fullmatch(r"[A-Z]{1,5}(\.[A-Z])?", code): return code, "US"
+    return "", ""
+
+# ── 一集:分段聽 → 程式拼整理 ────────────────────────────────────────
+def digest(ep, by_name, by_code):
+    segs = split_audio(ep["mp3"])
+    if not segs: log("  ✗ 切不出音檔段落"); return None
+    n, t0, parts, models = len(segs), 0.0, [], set()
+    prev_titles = []
+    for k, (audio, dur) in enumerate(segs, 1):
+        a, b = int(t0 // 60), int((t0 + dur) // 60)
+        prev = ("前面幾段已經談過的主題(只供你判斷前後文,不要重複寫):" + "、".join(prev_titles[-8:]) + "\n") if prev_titles else ""
+        obj, model = ask(audio, dur, PROMPT.format(title=ep["t"], k=k, n=n, a=a, b=b, prev=prev))
+        if not obj:
+            log(f"  ✗ 第 {k}/{n} 段聽不成,這一集先不存(不留半套)"); return None
+        models.add(model)
+        tp = [x for x in (obj.get("topics") or []) if isinstance(x, dict) and (x.get("detail") or "").strip()]
+        st = [x for x in (obj.get("stocks") or []) if isinstance(x, dict)]
+        log(f"  第 {k}/{n} 段({a}~{b} 分,{model}):主題 {len(tp)}(業配 {sum(1 for x in tp if x.get('ad'))})、標的 {len(st)};開頭「{str(obj.get('first') or '')[:24]}」")
+        prev_titles += [str(x.get("title") or "")[:12] for x in tp if not x.get("ad")]
+        parts.append({"a": a, "b": b, "topics": tp, "market": str(obj.get("market") or "").strip(), "stocks": st,
+                      "follow": [str(x).strip() for x in (obj.get("follow") or []) if str(x).strip()]})
+        t0 += dur
+        time.sleep(7)                                      # 免費額度每分鐘次數有限
+    # 個股:沒有原話的不收;業配品牌靠提示詞擋,另外再擋「整段都是業配」的那一段
+    picks, seen = [], {}
+    for p in parts:
+        only_ads = p["topics"] and all(x.get("ad") for x in p["topics"])
+        for x in p["stocks"]:
+            name, quote = str(x.get("name") or "").strip(), str(x.get("quote") or "").strip()
+            stance = str(x.get("stance") or "").strip()
+            if not name or len(quote) < 8 or stance not in STANCES or only_ads: continue
+            ty = "族群" if str(x.get("type") or "") == "族群" else "個股"
+            code, mkt = fix_code(name, x.get("code"), by_name, by_code) if ty == "個股" else ("", "")
+            key = code or name
+            if key in seen:
+                o = seen[key]; o["n"] += 1
+                if o["st"] in ("只是舉例", "中性") and stance in ("偏多", "偏空"):     # 後面才表態:以有表態的為準
+                    o.update(st=stance, q=quote[:80], w=str(x.get("why") or "").strip()[:120], min=p["a"])
+                elif {o["st"], stance} == {"偏多", "偏空"}: o["mix"] = 1                # 同一集前後講法相反:標出來
+                if o["h"] == "沒說" and str(x.get("holds") or "") in ("有持有", "有買進", "有賣出或減碼"): o["h"] = x["holds"]
+                continue
+            h = str(x.get("holds") or "沒說"); h = h if h in ("有持有", "有買進", "有賣出或減碼") else "沒說"
+            o = {"n": 1, "name": name, "c": code, "mkt": mkt, "ty": ty, "st": stance, "h": h, "q": quote[:80],
+                 "w": str(x.get("why") or "").strip()[:120], "min": p["a"]}
+            seen[key] = o; picks.append(o)
+    # 整理文字:照時間順序拼,業配丟掉(格式沿用舊版,前端「本集提到的個股與產業」卡靠這個格式解析)
+    L = ["## 依節目順序"]
+    for p in parts:
+        for x in p["topics"]:
+            if x.get("ad"): continue
+            L.append(f"**{str(x.get('title') or '').strip()}**(約第 {p['a']} 分):{str(x.get('detail') or '').strip()}")
+    mk = [p["market"] for p in parts if len(p["market"]) >= 10]
+    if mk: L += ["", "## 市場/總經觀點"] + mk
+    shown = [o for o in picks if o["st"] != "只是舉例"]
+    if shown:
+        L += ["", "## 提及的個股與族群"]
+        for o in shown:
+            nm = f"{o['name']}({o['c']})" if o["c"] else o["name"]
+            extra = ("。他說自己" + o["h"]) if o["h"] != "沒說" else ""
+            L.append(f"* **{nm}**:{o['st']}{'(同一集前後說法不同)' if o.get('mix') else ''}。{o['w']}{extra}(原話:「{o['q']}」,約第 {o['min']} 分)")
+    fo = [f for p in parts for f in p["follow"]][:8]
+    if fo: L += ["", "## 值得追蹤的後續"] + [f"* {f}" for f in fo]
+    mins = int(sum(x[1] for x in segs) // 60)
+    L += ["", f"AI 分段聆聽全集整理({n} 段共 {mins} 分鐘,逐段核對有讀到音檔),觀點屬節目主持人,非投資建議。"]
+    s = "\n".join(L)
+    if len(s) < 500: log(f"  ✗ 整理只有 {len(s)} 字,不存"); return None
+    return {"t": ep["t"], "ep": ep["ep"], "dt": ep["dt"], "yt": ep["link"], "s": s, "v4": 1, "min": mins,
+            "m": "+".join(sorted(models)), "picks": [{k: v for k, v in o.items() if k != "mix" or v} for o in picks]}
+
+def save(old, recs):
+    done = {r["t"] for r in recs}
+    eps = [x for x in (old.get("eps") or []) if x.get("t") and x.get("s") and x.get("t") not in done]
+    if old.get("t") and old.get("s") and old["t"] not in done and not any(x.get("t") == old["t"] for x in eps):
+        eps.append({k: old.get(k) for k in ("t", "ep", "dt", "yt", "s")})   # 舊格式(沒有 eps)的上一集先收進來
+    eps = sorted(recs + eps, key=lambda x: x.get("dt") or "", reverse=True)
+    top = eps[0]
+    with open(OUT, "w", encoding="utf-8") as f:
+        json.dump({"v": 3, "t": top["t"], "ep": top.get("ep"), "dt": top.get("dt"), "yt": top.get("yt"), "s": top["s"], "eps": eps[:20]}, f, ensure_ascii=False)
+    for rec in recs:                                       # 按月永久歸檔(同一集以新版取代舊版)
+        try:
+            os.makedirs("gooaye_hist", exist_ok=True)
+            hp = os.path.join("gooaye_hist", f"{(rec['dt'] or '')[:7] or 'unknown'}.json")
+            H = json.load(open(hp, encoding="utf-8")) if os.path.exists(hp) else []
+            H = [x for x in H if x.get("t") != rec["t"]] + [rec]
+            H.sort(key=lambda x: x.get("dt") or "", reverse=True)
+            json.dump(H, open(hp, "w", encoding="utf-8"), ensure_ascii=False)
+        except Exception as e: log(f"  [warn] 月歸檔失敗:{e}")
+    # 小檔:他提到的個股(只收分段聆聽版;手機小工具與網站共用)
+    P = [{"ep": x.get("ep"), "dt": (x.get("dt") or "")[:10], "t": x["t"], "min": x.get("min"),
+          "picks": [p for p in (x.get("picks") or []) if p.get("st") != "只是舉例"]} for x in eps[:20] if x.get("v4")]
+    with open(PICKS, "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "u": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "note": "AI 分段聆聽整理,非投資建議", "eps": P}, f, ensure_ascii=False)
 
 def main():
-    if not KEY:
-        log("✗ 未設定 GEMINI_KEY Secret"); sys.exit(1)
-    ep = newest_episode()
-    if not ep:
-        log("⚠ iTunes 查無集數"); sys.exit(1)
-    title = ep.get("trackName", "")
-    log(f"最新集:{title}")
+    if not KEY: log("✗ 未設定 GEMINI_KEY Secret"); sys.exit(1)
+    feed = episodes()
+    if not feed: log("⚠ RSS 查無集數"); sys.exit(1)
+    log(f"RSS 最新集:{feed[0]['t']}")
     old = {}
-    try:
-        with open(OUT, encoding="utf-8") as f: old = json.load(f)
+    try: old = json.load(open(OUT, encoding="utf-8"))
     except Exception: pass
-    if (old.get("t") == title and old.get("s") and old.get("v") == 3) or any(x.get("t") == title and len(x.get("s") or "") >= 500 for x in old.get("eps") or []):
-        log("同一集已整理過(v3),結束(零成本)。"); return
-    ep_no = (re.search(r"EP\s?(\d+)", title, re.I) or [None, None])[1]
-    if not ep_no:
-        log("⚠ 標題無集數編號,跳過"); return
-    # r1127:改成 podcast mp3 優先(真正的音檔),YouTube 只當備援與連結——財經皓角 10/20 影片還在處理時 Gemini 憑標題編了一篇
-    yt = youtube_url(ep_no)
-    link = yt or ep.get("trackViewUrl") or ""
-    mp3 = ep.get("episodeUrl") or ""
-    srcs = []
-    if mp3:
-        uri, mime = gemini_upload_audio(mp3)
-        if uri: srcs.append(((uri, mime), "音檔直讀(podcast mp3)"))
-        else: log("  路線C上傳失敗,改試 YouTube")
-    if yt: srcs.append((yt, f"YouTube {yt}"))
-    if not srcs:
-        log("⚠ 既沒有音檔直鏈也找不到 YouTube,下次排程再試。"); return
-    s = ""
-    for src, how in srcs:
-        log(f"{how},開始聆聽(50 分鐘節目約需 1~3 分鐘)…")
-        s = listen(src, title) or ""
-        if "NO_AUDIO" in s[:40]: log("  模型回 NO_AUDIO(讀不到內容),換下一個來源"); s = ""; continue
-        if len(s) >= 500: break
-    if not s:
-        log("✗ 空回應"); sys.exit(1)
-    # r1150:每集永久保留——原本只存最新一集、新集一出就把上一集覆蓋掉(EP706 的重點 10/21 被 EP707 蓋掉)
-    #   gooaye.json:最新集(t/s,舊欄位相容)+ eps 最近 20 集(前端用);gooaye_hist/YYYY-MM.json:按月永久歸檔
-    rec = {"t": title, "ep": ep_no, "dt": ep.get("releaseDate", ""), "yt": link, "s": s}
-    eps = [x for x in (old.get("eps") or []) if x.get("t") and x.get("s") and x.get("t") != title]
-    if old.get("t") and old.get("s") and old.get("t") != title and not any(x.get("t") == old["t"] for x in eps):
-        eps.append({k: old.get(k) for k in ("t", "ep", "dt", "yt", "s")})   # 舊格式(沒有 eps)的上一集先收進來
-    eps = sorted([rec] + eps, key=lambda x: x.get("dt") or "", reverse=True)
-    with open(OUT, "w", encoding="utf-8") as f:
-        json.dump({"v": 3, "t": title, "ep": ep_no, "dt": rec["dt"], "yt": link, "s": s, "eps": eps[:20]}, f, ensure_ascii=False)
-    try:
-        os.makedirs("gooaye_hist", exist_ok=True)
-        hp = os.path.join("gooaye_hist", f"{(rec['dt'] or '')[:7] or 'unknown'}.json")
-        H = json.load(open(hp, encoding="utf-8")) if os.path.exists(hp) else []
-        H = [x for x in H if x.get("t") != title] + [rec]
-        H.sort(key=lambda x: x.get("dt") or "", reverse=True)
-        json.dump(H, open(hp, "w", encoding="utf-8"), ensure_ascii=False)
-    except Exception as e: log(f"  [warn] 月歸檔失敗:{e}")
-    log(f"完成:gooaye.json({len(s)} 字,保留最近 {min(len(eps), 20)} 集;月歸檔永久)")
+    v4 = {x.get("t") for x in (old.get("eps") or []) if x.get("v4")}
+    back = int(os.environ.get("BACKFILL") or 0)
+    todo = [e for e in feed[:max(1, back)] if e["t"] not in v4]
+    if not todo: log("最新集已是分段聆聽版,結束(零成本)。"); return
+    by_name, by_code = stock_book()
+    recs, fail = [], 0
+    for e in todo[:8]:                                     # 一班最多 8 集(免費額度與 90 分鐘上限)
+        log(f"▶ {e['t']}({e['dt'][:10]})")
+        try: rec = digest(e, by_name, by_code)
+        except Exception as ex: log(f"  ✗ 例外:{str(ex)[:200]}"); rec = None
+        if rec:
+            recs.append(rec); save(old, recs)              # 每完成一集就存,中途被限流也不會白做
+            log(f"  ✓ {len(rec['s'])} 字、標的 {len(rec['picks'])} 個:" + "、".join(f"{p['name']}{p['c'] and '('+p['c']+')'}{p['st']}" for p in rec["picks"][:12]))
+        else: fail += 1
+    log(f"完成 {len(recs)} 集,失敗 {fail} 集。")
+    if not recs: sys.exit(1)
 
 if __name__ == "__main__":
     main()

@@ -1,6 +1,11 @@
 name: 股癌最新集自動整理
 on:
   workflow_dispatch:
+    inputs:
+      backfill:
+        description: "重聽最近幾集(還不是分段聆聽版的)"
+        required: false
+        default: "0"
   schedule:
     - cron: "15 */2 * * *"    # r492:每 2 小時(同集已整理直接跳過零成本;上片日延遲減半)
 permissions:
@@ -30,12 +35,13 @@ jobs:
         env:
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
           PYTHONUNBUFFERED: "1"
+          BACKFILL: ${{ github.event.inputs.backfill || '0' }}
         run: python listen_gooaye.py
       - name: 提交結果
         run: |
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
-          git add gooaye.json gooaye_hist/ 2>/dev/null || true
+          git add gooaye.json gooaye_picks.json gooaye_hist/ 2>/dev/null || true
           git commit -m "股癌重點更新 [CI Skip]" || echo "無變更"
           # 11/01 巡檢:推送撞車要重試,不能 || true 吞掉(整理好的集數會白做,下一班再花一次 Gemini)
           for i in 1 2 3 4 5; do
