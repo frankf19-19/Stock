@@ -82,11 +82,25 @@ def split_audio(mp3_url):
     return segs
 
 # ── 每段聆聽 ─────────────────────────────────────────────────────────
-PROMPT = """這是台股 Podcast「股癌」(主持人謝孟恭){title} 的第 {k}/{n} 段,大約是節目的第 {a}~{b} 分鐘。
+T_PROMPT = """這是台股 Podcast「股癌」(主持人謝孟恭)的一段錄音。請把你聽到的話完整聽寫成繁體中文逐字稿:
+從第一句寫到最後一句,不要摘要、不要省略、不要加小標或說明;英文公司名、產品名、代號照他唸的寫成英文;
+聽不清楚的地方寫(聽不清),不要自己補內容。只輸出逐字稿本身。"""
+
+HEAD_AUDIO = """這是台股 Podcast「股癌」(主持人謝孟恭){title} 的第 {k}/{n} 段,大約是節目的第 {a}~{b} 分鐘。
 請「只根據你在這段音檔裡實際聽到的話」作答,用繁體中文,輸出一個 JSON 物件,不要有其他文字。
+{prev}"""
+HEAD_TEXT = """下面是台股 Podcast「股癌」(主持人謝孟恭){title} 第 {k}/{n} 段(大約第 {a}~{b} 分鐘)的逐字稿,是語音辨識的結果。
+請「只根據這份逐字稿」作答,用繁體中文,輸出一個 JSON 物件,不要有其他文字("heard" 給 true)。
+注意:語音辨識常把公司名、英文名詞聽寫錯(同音字、英文被寫成別的詞)。請依上下文還原成正確的名稱;還原不了的就照逐字稿寫,
+並在 name 後面加「(聽寫不確定)」。"quote" 和 "first" 必須從逐字稿「原封不動」複製一段,不可以改字。
 {prev}
+【逐字稿開始】
+{text}
+【逐字稿結束】
+"""
+PROMPT = """
 JSON 欄位:
-- "heard": 你有沒有實際聽到這段音檔的人聲內容(true/false)。聽不到就只回 {{"heard": false}}。
+- "heard": 你有沒有實際聽到這段音檔的人聲內容(true/false)。聽不到就只回 {"heard": false}。
 - "first": 這一段開頭主持人講的第一句話(照他說的,10~30 字)。
 - "topics": 陣列,依時間順序,每個主題一個物件:
     "title": 小標(10 字內);
@@ -99,7 +113,7 @@ JSON 欄位:
     "type": "個股" 或 "族群";
     "stance": 他的態度,只能是 "偏多"、"偏空"、"中性"、"只是舉例" 其中之一;
     "holds": 他有沒有說自己的部位,只能是 "有持有"、"有買進"、"有賣出或減碼"、"沒說" 其中之一;
-    "quote": 他講到這個標的時的原話(照他說的,15~60 字);
+    "quote": 他講到這個標的時的原話(照他說的,15~60 字,連續的一段);
     "why": 他的理由或邏輯(1~2 句)。
 - "follow": 陣列,他說接下來要觀察的事件或數據(每項一句);沒有就給空陣列。
 
@@ -109,8 +123,69 @@ JSON 欄位:
 3. 他沒講的不要補。這一段如果完全沒談到投資標的,stocks 就給空陣列——這很正常,不要硬湊。
 4. 不要寫任何你從別處知道、但他在這段沒說的公司近況、財報或展望。"""
 
+def transcribe(audio, dur):
+    """逐字聽寫一段 → (文字, model) 或 (None, None)。檢查:輸入 token 數對得上音檔長度、字數對得上說話時間。"""
+    body = {"contents": [{"role": "user", "parts": [
+                {"inline_data": {"mime_type": "audio/mp3", "data": base64.b64encode(audio).decode()}}, {"text": T_PROMPT}]}],
+            "generationConfig": {"maxOutputTokens": 16000, "temperature": 0, "thinkingConfig": {"thinkingBudget": 0}}}
+    need_tok, need_len = dur * TOK_PER_SEC * 0.6, dur / 60 * 130          # 他講話很快,一分鐘至少 130 字才算有聽完
+    for model in MODELS:
+        for att in range(1, 4):
+            try:
+                r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={KEY}", json=body, timeout=900)
+            except Exception as e:
+                log(f"    聽寫 {model} 第{att}次連線異常:{str(e)[:80]}"); time.sleep(20); continue
+            if r.status_code in (429, 500, 502, 503):
+                log(f"    聽寫 {model} 第{att}次 {r.status_code}" + (",45 秒後重試" if att < 3 else ",換下一個模型")); time.sleep(45 if att < 3 else 2); continue
+            if not r.ok:
+                log(f"    ✗ 聽寫 {model} {r.status_code}: {r.text[:160]},換下一個模型"); break
+            j = r.json()
+            tok = (j.get("usageMetadata") or {}).get("promptTokenCount") or 0
+            cand = (j.get("candidates") or [{}])[0]
+            txt = "".join(p.get("text", "") for p in ((cand.get("content") or {}).get("parts") or [])).strip()
+            if tok < need_tok: log(f"    ✗ 聽寫 {model} 輸入只有 {tok} token(至少要 {need_tok:.0f})→ 沒讀到音檔"); break
+            if len(txt) < need_len:
+                log(f"    聽寫 {model} 只有 {len(txt)} 字(這段至少要 {need_len:.0f};finishReason={cand.get('finishReason')}),換下一個模型"); break
+            return txt, model
+    return None, None
+
+def extract(prompt):
+    """從逐字稿整理成 JSON(純文字,不帶音檔)。用跟聽寫不同的模型優先,分散免費額度。"""
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"maxOutputTokens": 8192, "temperature": 0.2, "responseMimeType": "application/json",
+                                 "thinkingConfig": {"thinkingBudget": 0}}}
+    for model in MODELS[1:] + MODELS[:1]:
+        for att in range(1, 4):
+            try:
+                r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={KEY}", json=body, timeout=300)
+            except Exception as e:
+                log(f"    整理 {model} 第{att}次連線異常:{str(e)[:80]}"); time.sleep(20); continue
+            if r.status_code in (429, 500, 502, 503):
+                log(f"    整理 {model} 第{att}次 {r.status_code}" + (",45 秒後重試" if att < 3 else ",換下一個模型")); time.sleep(45 if att < 3 else 2); continue
+            if not r.ok:
+                log(f"    ✗ 整理 {model} {r.status_code}: {r.text[:160]},換下一個模型"); break
+            cand = (r.json().get("candidates") or [{}])[0]
+            txt = "".join(p.get("text", "") for p in ((cand.get("content") or {}).get("parts") or [])).strip()
+            txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt)
+            try: obj = json.loads(txt)
+            except Exception:
+                log(f"    整理 {model} 回的不是 JSON({len(txt)} 字),重試"); time.sleep(8); continue
+            if isinstance(obj, list): obj = obj[0] if obj and isinstance(obj[0], dict) else {}
+            if obj.get("topics"): return obj, model
+            log(f"    整理 {model} 沒有主題,換下一個模型"); break
+    return None, None
+
+_SQ = lambda x: re.sub(r"[\W_]", "", str(x or ""))
+def in_text(quote, text):
+    """原話是不是真的在逐字稿裡:去標點後整段找得到,或 8 字一組至少七成找得到"""
+    q, t = _SQ(quote), _SQ(text)
+    if len(q) < 8: return False
+    if q in t: return True
+    g = [q[i:i + 8] for i in range(0, len(q) - 7, 4)]
+    return bool(g) and sum(1 for x in g if x in t) / len(g) >= 0.7
+
 def ask(audio, dur, prompt):
-    """回 (obj, model) 或 (None, None)。檢查輸入 token 數:沒真的讀到音檔就不算。"""
+    """備援(聽寫失敗時):直接聽音檔回 JSON。回 (obj, model) 或 (None, None)。檢查輸入 token 數:沒真的讀到音檔就不算。"""
     body = {"contents": [{"role": "user", "parts": [
                 {"inline_data": {"mime_type": "audio/mp3", "data": base64.b64encode(audio).decode()}}, {"text": prompt}]}],
             "generationConfig": {"maxOutputTokens": 8192, "temperature": 0.2, "responseMimeType": "application/json",
@@ -172,17 +247,30 @@ def digest(ep, by_name, by_code):
     segs = split_audio(ep["mp3"])
     if not segs: log("  ✗ 切不出音檔段落"); return None
     n, t0, parts, models = len(segs), 0.0, [], set()
-    prev_titles = []
+    prev_titles, direct = [], [0]
     for k, (audio, dur) in enumerate(segs, 1):
         a, b = int(t0 // 60), int((t0 + dur) // 60)
         prev = ("前面幾段已經談過的主題(只供你判斷前後文,不要重複寫):" + "、".join(prev_titles[-8:]) + "\n") if prev_titles else ""
-        obj, model = ask(audio, dur, PROMPT.format(title=ep["t"], k=k, n=n, a=a, b=b, prev=prev))
+        meta = dict(title=ep["t"], k=k, n=n, a=a, b=b, prev=prev)
+        text, tm = transcribe(audio, dur)
+        obj = model = None
+        if text:
+            time.sleep(4)
+            obj, model = extract(HEAD_TEXT.format(text=text, **meta) + PROMPT)
+        if not obj:                                        # 聽寫或整理不成 → 備援:直接聽音檔回 JSON
+            log(f"  第 {k}/{n} 段改用備援(直接聽音檔)"); text = None
+            obj, model = ask(audio, dur, HEAD_AUDIO.format(**meta) + PROMPT)
         if not obj:
             log(f"  ✗ 第 {k}/{n} 段聽不成,這一集先不存(不留半套)"); return None
-        models.add(model)
+        models.add(model); tm and models.add(tm)
         tp = [x for x in (obj.get("topics") or []) if isinstance(x, dict) and (x.get("detail") or "").strip()]
         st = [x for x in (obj.get("stocks") or []) if isinstance(x, dict)]
-        log(f"  第 {k}/{n} 段({a}~{b} 分,{model}):主題 {len(tp)}(業配 {sum(1 for x in tp if x.get('ad'))})、標的 {len(st)};開頭「{str(obj.get('first') or '')[:24]}」")
+        if text:                                           # 原話要真的在逐字稿裡,找不到的不收(防編造)
+            bad = [str(x.get("name")) for x in st if not in_text(x.get("quote"), text)]
+            st = [x for x in st if in_text(x.get("quote"), text)]
+            if bad: log(f"    原話對不到逐字稿,不收:{'、'.join(bad)[:120]}")
+        else: direct[0] += 1
+        log(f"  第 {k}/{n} 段({a}~{b} 分,{'逐字稿 ' + str(len(text)) + ' 字' if text else '直接聽'}):主題 {len(tp)}(業配 {sum(1 for x in tp if x.get('ad'))})、標的 {len(st)};開頭「{(text or str(obj.get('first') or ''))[:24]}」")
         prev_titles += [str(x.get("title") or "")[:12] for x in tp if not x.get("ad")]
         parts.append({"a": a, "b": b, "topics": tp, "market": str(obj.get("market") or "").strip(), "stocks": st,
                       "follow": [str(x).strip() for x in (obj.get("follow") or []) if str(x).strip()]})
@@ -228,11 +316,12 @@ def digest(ep, by_name, by_code):
     fo = [f for p in parts for f in p["follow"]][:8]
     if fo: L += ["", "## 值得追蹤的後續"] + [f"* {f}" for f in fo]
     mins = int(sum(x[1] for x in segs) // 60)
-    L += ["", f"AI 分段聆聽全集整理({n} 段共 {mins} 分鐘,逐段核對有讀到音檔),觀點屬節目主持人,非投資建議。"]
+    how = "逐段聽寫成逐字稿再整理,個股原話逐一對過逐字稿" if not direct[0] else f"其中 {direct[0]} 段聽寫失敗改直接聽、原話未能核對"
+    L += ["", f"AI 分段聆聽全集整理({n} 段共 {mins} 分鐘;{how}。語音辨識仍可能把名稱聽錯),觀點屬節目主持人,非投資建議。"]
     s = "\n".join(L)
     if len(s) < 500: log(f"  ✗ 整理只有 {len(s)} 字,不存"); return None
     return {"t": ep["t"], "ep": ep["ep"], "dt": ep["dt"], "yt": ep["link"], "s": s, "v4": 1, "min": mins,
-            "m": "+".join(sorted(models)), "picks": [{k: v for k, v in o.items() if k != "mix" or v} for o in picks]}
+            "m": "+".join(sorted(models)), "v": 5, "chk": 0 if direct[0] else 1, "picks": [{k: v for k, v in o.items() if k != "mix" or v} for o in picks]}
 
 def save(old, recs):
     done = {r["t"] for r in recs}
@@ -254,7 +343,7 @@ def save(old, recs):
         except Exception as e: log(f"  [warn] 月歸檔失敗:{e}")
     # 小檔:他提到的個股(只收分段聆聽版;手機小工具與網站共用)
     P = [{"ep": x.get("ep"), "dt": (x.get("dt") or "")[:10], "t": x["t"], "min": x.get("min"),
-          "picks": [p for p in (x.get("picks") or []) if p.get("st") != "只是舉例"]} for x in eps[:20] if x.get("v4")]
+          "picks": [p for p in (x.get("picks") or []) if p.get("st") != "只是舉例"]} for x in eps[:20] if x.get("v4") and (x.get("v") or 0) >= 5]
     with open(PICKS, "w", encoding="utf-8") as f:
         json.dump({"v": 1, "u": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "note": "AI 分段聆聽整理,非投資建議", "eps": P}, f, ensure_ascii=False)
 
@@ -266,13 +355,13 @@ def main():
     old = {}
     try: old = json.load(open(OUT, encoding="utf-8"))
     except Exception: pass
-    v4 = {x.get("t") for x in (old.get("eps") or []) if x.get("v4")}
+    v4 = {x.get("t") for x in (old.get("eps") or []) if x.get("v4") and (x.get("v") or 0) >= 5}
     back = int(os.environ.get("BACKFILL") or 0)
     todo = [e for e in feed[:max(1, back)] if e["t"] not in v4]
     if not todo: log("最新集已是分段聆聽版,結束(零成本)。"); return
     by_name, by_code = stock_book()
     recs, fail = [], 0
-    for e in todo[:8]:                                     # 一班最多 8 集(免費額度與 90 分鐘上限)
+    for e in todo[:6]:                                     # 一班最多 6 集(免費額度與 90 分鐘上限)
         log(f"▶ {e['t']}({e['dt'][:10]})")
         try: rec = digest(e, by_name, by_code)
         except Exception as ex: log(f"  ✗ 例外:{str(ex)[:200]}"); rec = None
