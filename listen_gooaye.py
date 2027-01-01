@@ -53,7 +53,16 @@ def episodes(limit=30):
     return out
 
 # ── 切段 ─────────────────────────────────────────────────────────────
+def need_ffmpeg():
+    """GitHub 的機器沒有內建 ffmpeg:真的要聽新集時才裝(平常同集已整理直接結束,不花這 30 秒)"""
+    import shutil
+    if shutil.which("ffmpeg") and shutil.which("ffprobe"): return
+    log("  安裝 ffmpeg…")
+    subprocess.run("sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg", shell=True, check=True, timeout=600,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 def split_audio(mp3_url):
+    need_ffmpeg()
     log(f"  下載音檔 {mp3_url[:80]}…")
     ar = requests.get(mp3_url, headers=UA, timeout=300); ar.raise_for_status()
     d = tempfile.mkdtemp(prefix="ga_")
